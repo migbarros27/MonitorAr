@@ -1,0 +1,203 @@
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <Wire.h>
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+#include <ArduinoJson.h>
+#include <math.h>
+//#include "DHT.h"
+
+const char* ssid = "Silva";
+const char* password = "cmjuris1@";
+
+const char* mqtt_server = "broker.hivemq.com";
+const char* t_pub = "compressores/sensores"; // Publisher
+const char* t_sub = "compressores/alertas";   // Subscriber
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+long currentTime, lastTime;
+int count = 0;
+char messages[50];
+
+// sensores
+Adafruit_MPU6050 mpu;
+/*
+#define DHTPIN 15
+#define DHTTYPE DHT22
+DHT dht(DHTPIN, DHTTYPE);*/
+
+// 50 amostras para melhor precisão. Método RMS
+const int N_AMOSTRAS = 50;
+float ax_samples[N_AMOSTRAS];
+float ay_samples[N_AMOSTRAS];
+float az_samples[N_AMOSTRAS];
+int amostras_index = 0;
+
+// Limites rotação = https://www.dmc.pt/limites-de-vibracoes/
+float vibAlerta = 2.8;
+float vibRisco = 4.5;
+
+// LIMITES temperatura = https://pt.kotechgroup.net/blog/air-compressor-from-overheating-causes/?utm_source=chatgpt.com#Temperature_limits_for_each_part_of_the_motor
+float tempMax = 60;
+float tempNormal = 50;
+
+void callback(char* topic, byte* payload, unsigned int length) {
+  Serial.print("Mensagem recebida no tópico [");
+  Serial.print(topic);
+  Serial.print("]: ");
+
+  String message;
+  for (int i = 0; i < length; i++) {
+    message += (char)payload[i];
+  }
+  Serial.println(message);
+
+  if (message == "LIGAR") {
+    Serial.println("Comando 'LIGAR' recebido!");
+  }
+}
+
+void setup_wifi() {
+  delay(100);
+  Serial.print("Conectando-se ao WiFi: ");
+  Serial.println(ssid);
+
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(5000);
+    Serial.print("-");
+  }
+  Serial.println("WiFi conectado!");
+  Serial.print(ssid);
+}
+
+void reconnect_mqtt() {
+  while (!client.connected()) {
+    Serial.print("\nConectado ao ");
+    Serial.println(mqtt_server);
+    
+    String clientId = "clientMonitorAr";
+    clientId += String(random(0xffff), HEX);
+
+    if (client.connect(clientId.c_str())) {
+      Serial.println("Conectado ao HiveMQ!");
+
+      client.publish(t_pub, "ESP32 Conectado"); 
+
+      client.subscribe(t_sub);
+      Serial.print("Inscrito no tópico: ");
+      Serial.println(t_sub);
+
+    } else {
+      Serial.print("falhou, rc=");
+      Serial.print(client.state());
+      Serial.println(" Tentando novamente em 5 segundos");
+      delay(5000);
+    }
+  }
+}
+
+// Formula RMS
+float calcRMS(float *arr, int n) {
+  double soma = 0;
+  for (int i = 0; i < n; i++) soma += arr[i] * arr[i];
+  return sqrt(soma / n);
+}
+
+void setup() {
+  Serial.begin(115200);
+ delay(500);
+
+  setup_wifi();
+  client.setServer(mqtt_server, 1883);
+  
+  client.setCallback(callback);
+
+ if(!mpu.begin()) {
+  Serial.println("ERRO: MPU6050 não encontrado!");
+  while(1) delay(1000);
+  }
+mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+}
+
+void loop() {
+  if (!client.connected()) { reconnect_mqtt();}
+  client.loop(); 
+
+  sensors_event_t a, g, temp;
+  mpu.getEvent(&a, &g, &temp);
+
+  float ax = a.acceleration.x;
+  float ay = a.acceleration.y;
+  float az = a.acceleration.z;
+
+  ax_samples[amostras_index] = ax;
+  ay_samples[amostras_index] = ay;
+  az_samples[amostras_index] = az;
+  amostras_index++;
+
+  if (amostras_index < N_AMOSTRAS){
+    delay(20);
+    return;
+  }
+ amostras_index = 0;
+
+ float rmsX = calcRMS(ax_samples, N_AMOSTRAS);
+ float rmsY = calcRMS(ay_samples, N_AMOSTRAS);
+ float rmsZ = calcRMS(az_samples, N_AMOSTRAS);
+ float rmsTot = sqrt(rmsX*rmsX + rmsY*rmsY + rmsZ*rmsZ);
+
+   Serial.print("Vibração em X:");
+    Serial.println(rmsX);
+   Serial.print("Vibração em Y:");
+   Serial.println(rmsY);
+    Serial.print("Vibração em Z:");
+   Serial.println(rmsZ);
+   Serial.println("m/s^2");
+
+ Serial.print("RMS Total = ");
+ Serial.println(rmsTot);
+
+ if(rmsTot > vibRisco) {
+   Serial.println("Vibração Excessiva - Risco de Falha!");
+   client.publish(t_pub, "Risco de Falha!");
+ }else if(rmsTot > vibAlerta) {
+   Serial.println("Vibração em Alerta - Verifique o compressor!");
+   client.publish(t_pub, "Vibração em Alerta!");
+ } else{
+   Serial.println("Vibração Normal");
+ }
+
+ float tempMPU = temp.temperature;
+
+ if (tempMPU >= tempMax){
+   Serial.print("Temperatura Excessiva - Risco de Falha!");
+   Serial.println(tempMPU);
+ }else if (tempMPU >= tempNormal) {
+   Serial.println("Temperatura em Alerta - Verifique o compressor!");
+   Serial.println(tempMPU);
+ }else{
+    Serial.println("Temperatura Normal");
+   Serial.println(tempMPU);
+ }
+ 
+   StaticJsonDocument<256> doc;
+  doc["temp"]       = tempMPU;
+  doc["rms_x"]      = rmsX;
+  doc["rms_y"]      = rmsY;
+  doc["rms_z"]      = rmsZ;
+  doc["rms_total"]  = rmsTot;
+  doc["alerta"]     = (rmsTot > vibAlerta || tempMPU >= tempMax);
+
+  char payload[256];
+  serializeJson(doc, payload);
+
+  client.publish(t_pub, payload);
+
+  Serial.println(payload);
+
+  delay(250);
+}
