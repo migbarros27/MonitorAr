@@ -1,0 +1,21 @@
+CREATE DATABASE IF NOT EXISTS monitoramento;
+USE monitoramento;
+
+CREATE TABLE IF NOT EXISTS leituras (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  dispositivo VARCHAR(64),
+  temp FLOAT,
+  delta_total FLOAT,
+  delta_x FLOAT,
+  delta_y FLOAT,
+  delta_z FLOAT,
+  status_vibracap FLOAT,
+  status_temp FLOAT,
+  alerta FLOAT,
+  ts DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Criar usuário para o Node-RED (troque a senha por uma mais segura)
+CREATE USER IF NOT EXISTS 'nodered'@'localhost' IDENTIFIED BY 'nodered_pass';
+GRANT INSERT, SELECT ON monitoramento.* TO 'nodered'@'localhost';
+FLUSH PRIVILEGES;
