@@ -1,0 +1,189 @@
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <Wire.h>
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+#include <ArduinoJson.h>
+#include <math.h>
+#include <HTTPClient.h>
+
+const char* ssid = "rede";
+const char* password = "senha";
+
+const char* mqtt_server = "broker.hivemq.com";
+const char* t_pub = "compressores/sensores";
+const char* t_sub = "compressores/alertas";
+
+/* const char* webhookUrl = "https://seu_webhook_n8n.aqui"; */
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+long currentTime, lastTime;
+
+Adafruit_MPU6050 mpu;
+
+float vibAlerta = 0.30;  
+float vibRisco  = 0.60;  
+
+float tempMax = 60;
+float tempNormal = 50;
+
+float ax_last = 0, ay_last = 0, az_last = 0;
+
+void callback(char* topic, byte* payload, unsigned int length) {
+  Serial.print("Mensagem recebida no tópico [");
+  Serial.print(topic);
+  Serial.print("]: ");
+  String message;
+  for (int i = 0; i < length; i++) {
+    message += (char)payload[i];
+  }
+  Serial.println(message);
+
+  if (message == "LIGAR") {
+    Serial.println("Comando 'LIGAR' recebido!");
+  }
+}
+
+void setup_wifi() {
+  delay(100);
+  Serial.print("Conectando-se ao WiFi: ");
+  Serial.println(ssid);
+
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(5000);
+    Serial.print("-");
+  }
+
+  Serial.println("\nWiFi conectado!");
+  Serial.print("IP: ");
+  Serial.println(WiFi.localIP());
+}
+
+void reconnect_mqtt() {
+  while (!client.connected()) {
+    Serial.print("\nConectando ao broker: ");
+    Serial.println(mqtt_server);
+
+    String clientId = "clientMonitorAr";
+    clientId += String(random(0xffff), HEX);
+
+    if (client.connect(clientId.c_str())) {
+      Serial.println("Conectado ao HiveMQ!");
+      client.publish(t_pub, "ESP32 Conectado");
+      client.subscribe(t_sub);
+      Serial.print("Inscrito no tópico: ");
+      Serial.println(t_sub);
+    } else {
+      Serial.print("Falhou, rc=");
+      Serial.print(client.state());
+      Serial.println(" Tentando novamente em 5 segundos...");
+      delay(5000);
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+
+  setup_wifi();
+
+  client.setServer(mqtt_server, 1883);
+  client.setCallback(callback);
+
+  if (!mpu.begin()) {
+    Serial.println("ERRO: MPU6050 não encontrado!");
+    while (1) delay(1000);
+  }
+
+  mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+  mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+
+  Serial.println("MPU6050 inicializado!");
+}
+
+void loop() {
+  if (!client.connected()) {
+    reconnect_mqtt();
+  }
+  client.loop();
+
+  sensors_event_t a, g, temp;
+  mpu.getEvent(&a, &g, &temp);
+
+  float ax = a.acceleration.x;
+  float ay = a.acceleration.y;
+  float az = a.acceleration.z;
+
+  float deltaX = fabs(ax - ax_last);
+  float deltaY = fabs(ay - ay_last);
+  float deltaZ = fabs(az - az_last);
+
+  ax_last = ax;
+  ay_last = ay;
+  az_last = az;
+
+  float deltaTotal = sqrt(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ);
+
+  Serial.print("ΔX: "); Serial.print(deltaX);
+  Serial.print("  ΔY: "); Serial.print(deltaY);
+  Serial.print("  ΔZ: "); Serial.print(deltaZ);
+  Serial.print("  ΔTotal: "); Serial.println(deltaTotal);
+
+  String statusVibracao;
+
+  if (deltaTotal > vibRisco) {
+    statusVibracao = "Risco de Falha!";
+    Serial.println("Vibração Excessiva - Risco Mecânico!");
+    client.publish(t_pub, "Risco de Falha!");
+  }
+  else if (deltaTotal > vibAlerta) {
+    statusVibracao = "Vibração em Alerta!";
+    Serial.println("Vibração Moderada - Possível Problema!");
+    client.publish(t_pub, "Vibração em Alerta!");
+  }
+  else {
+    statusVibracao = "Normal";
+    Serial.println("Vibração Normal");
+  }
+
+
+  float tempMPU = temp.temperature;
+  String statusTemp;
+
+  if (tempMPU >= tempMax) {
+    statusTemp = "Temperatura Excessiva!";
+    Serial.println("Temperatura em RISCO!");
+  }
+  else if (tempMPU >= tempNormal) {
+    statusTemp = "Temperatura em Alerta!";
+    Serial.println("Temperatura acima do normal!");
+  }
+  else {
+    statusTemp = "Normal";
+    Serial.println("Temperatura Normal");
+  }
+
+  StaticJsonDocument<256> doc;
+  doc["temp"] = tempMPU;
+  doc["delta_total"] = deltaTotal;
+  doc["delta_x"] = deltaX;
+  doc["delta_y"] = deltaY;
+  doc["delta_z"] = deltaZ;
+  doc["status_vibracao"] = statusVibracao;
+  doc["status_temp"] = statusTemp;
+  doc["alerta"] = (deltaTotal > vibAlerta || tempMPU >= tempMax);
+
+  char payload[256];
+  serializeJson(doc, payload);
+
+  client.publish(t_pub, payload);
+
+  Serial.print("JSON enviado: ");
+  Serial.println(payload);
+
+  delay(250);
+}
