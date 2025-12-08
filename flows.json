@@ -1,0 +1,203 @@
+[
+    {
+        "id": "9570f095546bac02",
+        "type": "mqtt in",
+        "z": "f17d7c32621779b0",
+        "name": "MQTT IN",
+        "topic": "compressores/sensores",
+        "qos": "2",
+        "datatype": "auto-detect",
+        "broker": "2059469b1ce22411",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 200,
+        "y": 160,
+        "wires": [
+            [
+                "728bf621a2aea6a5"
+            ]
+        ]
+    },
+    {
+        "id": "728bf621a2aea6a5",
+        "type": "function",
+        "z": "f17d7c32621779b0",
+        "name": " função MySQL",
+        "func": "let d = msg.payload;  // NÃO usar JSON.parse()\n\nmsg.topic = \"INSERT INTO leituras (dispositivo, temp, delta_total, delta_x, delta_y, delta_z, status_vibracap, status_temp, alerta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\";\n\nmsg.payload = [\n    d.dispositivo || \"ESP32\",\n    d.temp,\n    d.delta_total,\n    d.delta_x,\n    d.delta_y,\n    d.delta_z,\n    d.status_vibracap,\n    d.status_temp,\n    d.alerta\n];\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 160,
+        "wires": [
+            [
+                "b04dc931d0851c74"
+            ]
+        ]
+    },
+    {
+        "id": "b1c1b64921a3beee",
+        "type": "debug",
+        "z": "f17d7c32621779b0",
+        "name": "debug 1",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 760,
+        "y": 160,
+        "wires": []
+    },
+    {
+        "id": "b04dc931d0851c74",
+        "type": "mysql",
+        "z": "f17d7c32621779b0",
+        "mydb": "f184be6e69a0a89d",
+        "name": "",
+        "x": 560,
+        "y": 160,
+        "wires": [
+            [
+                "b1c1b64921a3beee"
+            ]
+        ]
+    },
+    {
+        "id": "76ea963a8b18ea33",
+        "type": "inject",
+        "z": "f17d7c32621779b0",
+        "name": "Enviar dados",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "100",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "str",
+        "x": 240,
+        "y": 260,
+        "wires": [
+            [
+                "1dc284e11407123e"
+            ]
+        ]
+    },
+    {
+        "id": "1dc284e11407123e",
+        "type": "function",
+        "z": "f17d7c32621779b0",
+        "name": "enviar dados",
+        "func": "function random(min, max) {\n    return +(Math.random() * (max - min) + min).toFixed(2);\n}\n\n// Simula dados\nlet temp = random(-40, 80);\nlet delta_x = random(0, 5);\nlet delta_y = random(0, 5);\nlet delta_z = random(0, 5);\nlet status_vibracao = random(0, 2);\nlet status_temp = random(0, 2);\nlet alerta = random(0, 1);\nlet delta_total = Math.sqrt(delta_x*delta_x + delta_y*delta_y + delta_z*delta_z).toFixed(2);\n\nmsg.payload = {\n    temp: temp,\n    delta_total: delta_total,\n    delta_x: delta_x,\n    delta_y: delta_y,\n    delta_z: delta_z,\n    status_vibracao: status_vibracao,\n    status_temp: status_temp,\n    alerta: alerta,\n    \n};\n\nreturn msg;\nlet dados = JSON.parse(msg.payload);\nmsg.payload = [\n    dados.temp,\n    dados.delta_total,\n    dados.delta_x,\n    dados.delta_y,\n    dados.delta_z,\n    dados.status_vibracao,\n    dados.status_temp,\n    dados.alerta\n];\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 450,
+        "y": 260,
+        "wires": [
+            [
+                "65e4b53dc7215e86",
+                "47631b04938bf9ea"
+            ]
+        ]
+    },
+    {
+        "id": "65e4b53dc7215e86",
+        "type": "mqtt out",
+        "z": "f17d7c32621779b0",
+        "name": "MQTT Out",
+        "topic": "compressores/sensores",
+        "qos": "",
+        "retain": "",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "2059469b1ce22411",
+        "x": 690,
+        "y": 260,
+        "wires": []
+    },
+    {
+        "id": "47631b04938bf9ea",
+        "type": "debug",
+        "z": "f17d7c32621779b0",
+        "name": "debug 2",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 680,
+        "y": 320,
+        "wires": []
+    },
+    {
+        "id": "2059469b1ce22411",
+        "type": "mqtt-broker",
+        "name": "Local Mosquitto Oficial",
+        "broker": "127.0.0.1",
+        "port": 1883,
+        "clientid": "",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": 4,
+        "keepalive": 60,
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthRetain": "false",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closeRetain": "false",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willRetain": "false",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "f184be6e69a0a89d",
+        "type": "MySQLdatabase",
+        "name": "MySQL",
+        "host": "127.0.0.1",
+        "port": "3306",
+        "db": "monitoramento",
+        "tz": "",
+        "charset": "UTF8"
+    },
+    {
+        "id": "22612dda0456eedf",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-node-mysql": "2.0.0"
+        }
+    }
+]
